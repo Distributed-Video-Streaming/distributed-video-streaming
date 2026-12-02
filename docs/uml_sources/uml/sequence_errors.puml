@@ -1,0 +1,30 @@
+@startuml sequence_errors
+title DVS - Sequence diagram: error cases
+participant "Video Source" as S
+participant "Video Proxy" as P
+participant "Browser" as B
+
+== A. Source dies mid-stream ==
+S -x P : TCP closed without GOODBYE
+P -> P : session -> Stopping, cleanup
+P --> B : stream-ended {reason: source-disconnected}
+note over P : Proxy stays alive for the next Source
+
+== B. Bad message from Source ==
+S -> P : message with wrong size / sequence / type
+P -> S : ERROR (code, text)
+P -> P : log ERROR, session -> Stopping, close TCP
+P --> B : stream-ended {reason: error}
+note over P : Proxy stays alive
+
+== C. Browser leaves mid-stream (P13) ==
+B -x P : WebSocket / WebRTC closed
+P -> S : GOODBYE
+P -> P : stop everything, empty queues
+note over P : Proxy returns to idle
+
+== D. Second Source connects ==
+S -> P : TCP connect (another Source already active)
+P -> S : ERROR SOURCE_BUSY
+P -> P : close that connection only
+@enduml

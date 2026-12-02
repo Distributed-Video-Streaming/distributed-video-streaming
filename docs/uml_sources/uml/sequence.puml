@@ -1,0 +1,32 @@
+@startuml sequence
+title DVS - Sequence diagram: the 10-step end-to-end flow
+participant "Video File" as F
+participant "Video Source" as S
+participant "Video Proxy" as P
+participant "Browser" as B
+
+note over P : 1. Start. Listen on TCP :5000 and HTTP/WebSocket :8080
+S -> F : 2. Open file (FFmpeg)
+alt file invalid
+  S -> S : print reason, exit code 2 (never connects)
+end
+S -> P : 3. TCP connect
+S -> P : HELLO (seq 1)
+P --> S : HELLO (seq 1)
+S -> P : STREAM_START (video + audio info)
+note over S, P : Source waits. No media yet (D2).
+B -> P : 4. WebSocket connect (Play pressed)
+B -> P : 5. offer (SDP)
+P --> B : answer (SDP)
+note over B, P : 6. WebRTC connected
+P -> S : 7. START_SENDING
+loop until end of file
+  S -> P : VIDEO_DATA / AUDIO_DATA (by timestamp)
+  P --> B : video + audio over WebRTC (paced)
+end
+note over B : 8. Video plays
+S -> P : 9. STREAM_END
+S -> P : GOODBYE
+P --> B : stream-ended {reason: finished}
+note over B : 10. Page shows "ended"
+@enduml
