@@ -1,0 +1,34 @@
+@startuml state_source_session
+title DVS - State diagram: Source session (Proxy side)
+[*] --> Disconnected
+Disconnected --> Connecting : TCP accepted
+Connecting --> Connected : valid HELLO
+Connected --> Streaming : START_SENDING sent\n(STREAM_START valid and browser ready)
+Streaming --> Stopping : STREAM_END or GOODBYE
+Connecting --> Stopping : error or timeout
+Connected --> Stopping : error, timeout or GOODBYE
+Streaming --> Stopping : error or connection lost
+Stopping --> Disconnected : cleanup done
+note right of Streaming
+  Read timeout (5 s) applies only here.
+  Allowed: VIDEO_DATA, AUDIO_DATA,
+  STREAM_END, GOODBYE, ERROR
+end note
+note right of Connected
+  Allowed: STREAM_START (once),
+  GOODBYE, ERROR. No timeout while
+  waiting for a browser.
+end note
+@enduml
+
+@startuml state_client_session
+title DVS - State diagram: Client (browser) session
+[*] --> Disconnected
+Disconnected --> Connecting : WebSocket accepted
+Connecting --> Connected : offer handled, answer sent,\nWebRTC established
+Connected --> Streaming : media being sent to this browser
+Streaming --> Stopping : stream-ended sent or browser left
+Connecting --> Stopping : bad JSON, error or browser left
+Connected --> Stopping : browser left or Source gone
+Stopping --> Disconnected : cleanup done
+@enduml

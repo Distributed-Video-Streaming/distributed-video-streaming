@@ -1,0 +1,24 @@
+@startuml deployment
+title DVS - Deployment diagram (default: one machine)
+node "One machine (localhost)" {
+  node "Process: Video Source" as NS {
+    artifact "source binary (C++)" as A1
+    artifact "input.mp4" as A2
+  }
+  node "Process: Video Proxy" as NP {
+    artifact "dvs_proxy (Python)" as A3
+    artifact "browser/ (index.html, css, js)" as A4
+  }
+  node "Browser (Chromium)" as NB {
+    artifact "DVS page" as A5
+  }
+}
+NS -right-> NP : TCP :5000\nDVS protocol
+NB -left-> NP : HTTP + WebSocket :8080
+NP ==> NB : WebRTC (UDP)\nvideo + audio
+note bottom of NP
+  Defaults: --host 127.0.0.1,
+  --source-port 5000, --web-port 8080,
+  --queue-size 30 (architecture section 18)
+end note
+@enduml

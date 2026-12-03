@@ -1,0 +1,45 @@
+@startuml component
+title DVS - Component diagram
+skinparam componentStyle uml2
+
+database "Video file" as VF
+
+package "Video Source (C++)" {
+  [Video File Reader\n(IVideoSource / FileVideoSource)] as RD
+  [Audio File Reader\n(IAudioSource / FileAudioSource)] as AR
+  [Packetizer] as PK
+  [Stream Transport\n(IStreamTransport / TcpStreamTransport)] as TR
+  RD --> PK
+  AR --> PK
+  PK --> TR
+}
+
+package "Video Proxy (Python, asyncio)" {
+  [Source Manager] as SM
+  [Stream Manager\n+ video and audio frame queues] as ST
+  [Client Manager] as CM
+  [Signaling Server\n(aiohttp)] as SG
+  [WebRTC Manager\n(Adapter over aiortc)] as WM
+  SM --> ST
+  ST --> WM
+  CM --> WM
+  CM -- SG
+  ST ..> SM : START_SENDING
+}
+
+package "Browser Client (HTML, CSS, JS)" {
+  [Signaling Client] as SC
+  [WebRTC Client] as RC
+  [Video element] as VE
+  [Status display] as SD
+  SC --> RC
+  RC --> VE
+  SC --> SD
+}
+
+VF --> RD
+VF --> AR
+TR --> SM : TCP + DVS protocol\n(:5000)
+SC <--> SG : WebSocket JSON\n(:8080 /ws)
+WM ==> RC : WebRTC media\n(UDP, DTLS/SRTP)
+@enduml

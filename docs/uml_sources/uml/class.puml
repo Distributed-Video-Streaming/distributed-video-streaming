@@ -1,0 +1,149 @@
+@startuml class
+title DVS - Class diagram (names are proposals; interfaces follow architecture sections 4 and 11)
+skinparam classAttributeIconSize 0
+hide empty members
+
+package "Source (C++)" {
+  interface IVideoSource {
+    +open(path): bool
+    +readFrame(frame: VideoFrame&): bool
+    +close()
+  }
+  class FileVideoSource
+  class VideoFrame {
+    +frameNumber
+    +timestamps
+    +data: RGB24 640x360
+  }
+  interface IAudioSource {
+    +open(path): bool
+    +readChunk(chunk: AudioChunk&): bool
+    +hasAudio(): bool
+    +close()
+  }
+  class FileAudioSource
+  class AudioChunk {
+    +timestampUs
+    +samples: PCM S16LE
+  }
+  class Packetizer {
+    +encode(msg): bytes
+    +decode(bytes): ProtocolMessage
+  }
+  class ProtocolMessage {
+    +type: u32
+    +payloadSize: u32
+    +sequence: u64
+    +payload: bytes
+  }
+  interface IStreamTransport {
+    +connect(host, port)
+    +send(msg)
+    +receive(): ProtocolMessage
+    +close()
+  }
+  class TcpStreamTransport {
+    -readExact(n)
+    -writeAll(bytes)
+  }
+  class SourceMain {
+    +run(args): exitCode
+  }
+  IVideoSource <|.. FileVideoSource
+  IAudioSource <|.. FileAudioSource
+  IStreamTransport <|.. TcpStreamTransport
+  FileVideoSource ..> VideoFrame
+  FileAudioSource ..> AudioChunk
+  Packetizer ..> ProtocolMessage
+  SourceMain o-- IVideoSource
+  SourceMain o-- IAudioSource
+  SourceMain o-- IStreamTransport
+  SourceMain o-- Packetizer
+}
+
+package "Proxy (Python)" {
+  enum SessionState {
+    Disconnected
+    Connecting
+    Connected
+    Streaming
+    Stopping
+  }
+  class Protocol <<module protocol.py>> {
+    +decode(header, payload)
+    +encode(type, seq, payload)
+    +ErrorCode
+  }
+  class Session {
+    +state: SessionState
+    +is_allowed(msg_type): bool
+    +transition(new_state)
+  }
+  class SourceSession
+  class ClientSession
+  class SourceManager {
+    +serve(port)
+    -read_message()
+    -validate(header)
+  }
+  class StreamManager {
+    +video_queue: Queue(30)
+    +audio_queue: Queue(30)
+    +on_source_ready()
+    +on_client_ready()
+    +stop()
+  }
+  class ClientManager {
+    +add(client)
+    +remove(client)
+  }
+  class SignalingServer {
+    +handle_ws(request)
+    +serve_browser_files()
+  }
+  interface WebRtcAdapter {
+    +create_answer(offer_sdp): sdp
+    +push_video(frame)
+    +push_audio(chunk)
+    +close()
+  }
+  class AiortcAdapter
+  class WebRtcManager {
+    +start_pacing()
+  }
+  Session <|-- SourceSession
+  Session <|-- ClientSession
+  Session --> SessionState
+  SourceManager --> SourceSession
+  SourceManager ..> Protocol
+  SourceManager --> StreamManager
+  StreamManager --> ClientManager
+  StreamManager --> WebRtcManager
+  ClientManager --> ClientSession
+  SignalingServer --> ClientManager
+  WebRtcManager --> WebRtcAdapter
+  WebRtcAdapter <|.. AiortcAdapter
+}
+
+package "Browser (JavaScript)" {
+  class App {
+    +onPlay()
+    +onStop()
+    +showStatus(state)
+  }
+  class SignalingClient {
+    +connect(url)
+    +sendOffer(sdp)
+    +onAnswer(cb)
+    +onStreamEnded(cb)
+  }
+  class WebRtcClient {
+    +createOffer(): sdp
+    +setAnswer(sdp)
+    +attachTo(videoElement)
+    +close()
+  }
+  App --> SignalingClient
+  App --> WebRtcClient
+}
+@enduml

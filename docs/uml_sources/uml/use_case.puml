@@ -1,0 +1,36 @@
+@startuml use_case
+title DVS - Use-case diagram
+left to right direction
+skinparam packageStyle rectangle
+actor "Operator" as OP
+actor "Viewer" as VW
+
+rectangle "Distributed Video Streaming (DVS)" {
+  usecase "Start the Proxy" as UC1
+  usecase "Stream a video file" as UC2
+  usecase "Open and decode the file" as UC3
+  usecase "Handle error\n(bad file, lost link, bad message)" as UC4
+  usecase "Shut down the Proxy (Ctrl+C)" as UC5
+  usecase "Watch the video with sound" as UC6
+  usecase "Set up WebRTC connection\n(Offer / Answer)" as UC7
+  usecase "See connection status" as UC8
+  usecase "Stop playback" as UC9
+}
+
+OP --> UC1
+OP --> UC2
+OP --> UC5
+VW --> UC6
+VW --> UC8
+VW --> UC9
+
+UC2 ..> UC3 : <<include>>
+UC6 ..> UC7 : <<include>>
+UC4 .up.> UC2 : <<extend>>
+UC4 .up.> UC6 : <<extend>>
+note right of UC6
+  Video starts only after the
+  browser is ready (D2).
+  Sound starts after the Play click.
+end note
+@enduml

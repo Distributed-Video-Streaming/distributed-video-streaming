@@ -1,88 +1,156 @@
-# Testing
+# DVS Testing Strategy
 
-**Status:** Skeleton v0.1 — Architecture Team, Sprint 2. Each team fills in its own section. **No test is marked as passed unless it was actually run.**
+**Project:** Distributed Video Streaming (DVS)
+**Document:** `docs/testing.md`
+**Version:** 0.2 (draft for team review)
+**Owner:** Architecture team
+**Read first:** `docs/architecture.md` (§4, §12 decision D9 and D12, §13), `docs/protocol.md`
 
-## 1. Test levels and ownership
+> This file says **which tests exist, who writes them, with which tool, and when a part counts as "done"**. It does not repeat how the parts work. For that, see the architecture and protocol files.
 
-| Level | Folder | Tool | Owner |
+---
+
+## 1. Test levels
+
+| Level | What it checks | Needs other parts running? | Tool |
 |---|---|---|---|
-| C++ unit | `source/tests/`, `proxy/tests/` | GoogleTest (CMake/CTest) | C++ team |
-| JavaScript unit | `tests/unit/` (or where the existing Jest setup lives, see `architecture.md` U4) | Jest + JSDOM | JS team |
-| Python tool unit | `tests/unit/` | `unittest` | Python team |
-| Backend integration | `tests/integration/` | Python `unittest` against a running server | Python team |
-| System / browser smoke | `tests/system/` | Manual procedure with recorded results | JS team + C++ team |
-| Performance | `tests/performance/` | `scripts/stream_probe.py` | Python team |
+| **Unit** | One class or function alone | No | GoogleTest (C++), pytest (Python), Jest (JS) |
+| **Protocol** | Both encoders/decoders agree with `protocol.md` | No | The same `vectors.json` loaded by GoogleTest and by pytest |
+| **Integration** | Two real parts together (e.g. real Proxy + fake Source) | Yes, one fake side | pytest (Python team) |
+| **System** | Whole chain: Source → Proxy → real browser | Yes, all of it | Jest + headless browser (Test team) |
+| **Performance** | Speed, CPU, memory, many clients | Yes | pytest + `aiortc` fake clients + `psutil` (Python team) |
 
-## 2. Test media (fixtures)
+Ownership (decisions D9, D12): **unit = each team for its own code, except the browser unit tests, which the Test team writes (D9)**, **protocol = each team for its own side**, **integration = Python team**, **system = Test team**, **performance = Python team**. The Architecture team writes this file and `vectors.json` and does not write product tests.
 
-Fixtures live in `tests/fixtures/`. Do not use personal videos, and do not download copyrighted media. Generate a small clip with FFmpeg:
+The Test team uses **Jest only** (decision D9). Playwright/Puppeteer is a library called **from** Jest to drive a headless browser, not a second test framework.
 
-```
-ffmpeg -f lavfi -i testsrc=duration=5:size=320x240:rate=25 \
-       -c:v libx264 -pix_fmt yuv420p -movflags +faststart \
-       tests/fixtures/sample-clip.mp4
-```
+## 2. Stand-ins (so no team waits for another)
 
-Integration tests start the server with `--media-dir tests/fixtures` (or a temporary copy) so results are repeatable. A test with an empty media directory uses a temporary empty folder.
-
-## 3. Commands (each team fills in exact commands)
-
-| Suite | Command | Filled in by |
+| Script | Replaces | Used by |
 |---|---|---|
-| Build | `cmake -S . -B build && cmake --build build` | C++ |
-| C++ unit | _TBD_ | C++ |
-| JS unit | _TBD_ | JS |
-| Python unit | _TBD_ | Python |
-| Integration | _TBD_ | Python |
-| Performance | _TBD_ | Python |
+| `scripts/fake_source.py` | The C++ Source. Sends a valid DVS stream from generated frames, with switches to send bad messages | Python team (integration), Test team |
+| `scripts/fake_proxy.py` | The Python Proxy. Accepts a Source, replies `HELLO`, sends `START_SENDING`, prints what it received. **Written by the Python team** | C++ team |
+| Mock `WebSocket` / `RTCPeerConnection` objects | The Proxy on the browser side | JS team (unit) |
 
-## 4. Draft test matrix
+Both scripts MUST follow `protocol.md` and be checked against `vectors.json`.
 
-Status values: `Not run`, `Pass`, `Fail`, `Blocked`.
+## 3. Test data
 
-| ID | Case | Expected | Level | Req | Status |
-|---|---|---|---|---|---|
-| T-01 | `GET /api/health` with valid media dir | 200 `{"status":"ok"}` | Integration | FR-02 | Not run |
-| T-02 | Health with unreadable media dir | 503 | Integration | FR-02 | Not run |
-| T-03 | Catalog with fixture video | 200, correct fields, sorted by `id` | Integration | FR-03 | Not run |
-| T-04 | Catalog with empty media dir | 200 `{"videos":[]}` | Integration | FR-03 | Not run |
-| T-05 | Catalog hides hidden/unsupported/zero-byte files | Not listed | Unit + Integration | FR-03 | Not run |
-| T-06 | ID slug rules and duplicate suffixes | Match `protocol.md` §4 | C++ unit | FR-03 | Not run |
-| T-07 | Full stream of valid ID | 200, correct `Content-Type`, `Content-Length`, `Accept-Ranges` | Integration | FR-04 | Not run |
-| T-08 | Range `bytes=0-99` | 206, `Content-Range: bytes 0-99/total`, 100 bytes | Integration | FR-05 | Not run |
-| T-09 | Range `bytes=100-` and `bytes=-500` | 206, correct bytes | C++ unit + Integration | FR-05 | Not run |
-| T-10 | Range start ≥ total | 416 with `Content-Range: bytes */total` | Integration | FR-05 | Not run |
-| T-11 | Malformed range (`bytes=abc`, `bytes=10-5`) | 400 `INVALID_RANGE` | C++ unit + Integration | FR-06 | Not run |
-| T-12 | Multiple ranges | 416 | Integration | FR-06 | Not run |
-| T-13 | Unknown valid ID | 404 `VIDEO_NOT_FOUND` | Integration | FR-06 | Not run |
-| T-14 | Path-traversal IDs (see `security.md` §6) | 400/404, no file content | Unit + Integration | NFR-01 | Not run |
-| T-15 | Error bodies contain no filesystem paths | No paths | Integration | NFR-01 | Not run |
-| T-16 | 10 simultaneous stream requests | All succeed | Integration | NFR-03 | Not run |
-| T-17 | Client disconnects mid-stream | Server keeps running, resources released | Integration | NFR-04 | Not run |
-| T-18 | Browser catalog render, empty, error + retry | Correct UI states | JS unit | FR-07, FR-09 | Not run |
-| T-19 | Selected video builds `/api/videos/{id}/stream` URL | Correct URL | JS unit | FR-08 | Not run |
-| T-20 | Stale request does not overwrite newer selection | Newest selection wins | JS unit | FR-09 | Not run |
-| T-21 | Real browser: play, seek, bad ID, retry | Works, friendly error | System | FR-08, FR-09 | Not run |
-| T-22 | `stream_probe.py` health/catalog/range checks | Correct report and exit code | Python unit + Integration | FR-10, FR-11 | Not run |
+One small sample file is shared by everybody: `tests/data/sample.mp4`, 5 seconds, 640×360, 30 fps, H.264 video + AAC audio. Create it with:
 
-Note: JSDOM cannot prove real media decoding or seeking; T-21 covers that in a real browser.
+```
+ffmpeg -f lavfi -i testsrc=duration=5:size=640x360:rate=30 \
+       -f lavfi -i sine=frequency=440:duration=5 \
+       -c:v libx264 -pix_fmt yuv420p -c:a aac tests/data/sample.mp4
+```
 
-## 5. Results
+Also keep: one **video-only** file, one **corrupt** file (truncate the sample), one **unsupported** file (for example a text file renamed `.mp4`), and unit tests build tiny 2×2 frames in memory instead of using files.
 
-| Date | Suite | Environment | Result | Notes |
-|---|---|---|---|---|
-| _none yet_ | | | | |
+## 4. What to test in each component
 
-## 6. Known limitations
+### 4.1 Video Source (C++), GoogleTest, C++ team
 
-_To be filled in by the teams._
+| Component | Tests |
+|---|---|
+| **Video File Reader** (`FileVideoSource`) | Opens a valid file; fails cleanly on missing / corrupt / unsupported file with a readable message; frame size and format are RGB24 640×360; timestamps start at 0 and increase; returns "end of file" after the last frame; `close()` twice is safe. The 147 existing tests stay and are extended |
+| **Audio Source** (`FileAudioSource`) | Output is PCM S16LE, 48 kHz, 2 channels; chunk of 1,024 samples; timestamps increase; a file with no audio is reported as "no audio" |
+| **Packetizer / protocol codec** | Encode each message type to the exact bytes in `vectors.json`; big-endian header; payload size fields correct; refuses a payload over 10 MB; sequence counter starts at 1 and increments |
+| **Stream Transport** (`TcpStreamTransport`) | Against `fake_proxy.py`: handshake; waits for `START_SENDING` (sends nothing before it); `readExact`/`writeAll` handle partial reads and writes; reports peer closed; sends `STREAM_END` then `GOODBYE` |
+| **Main loop** | Interleaves video and audio by timestamp; stops on `ERROR` or `GOODBYE`; exit code 0 / 1 / 2 as in architecture §18; unsupported media → exit 2 before connecting |
 
-## 7. Bug report template
+### 4.2 Video Proxy (Python), pytest, Python team
 
-- **Title**
-- **Test ID / steps to reproduce**
-- **Expected result**
-- **Actual result**
-- **Logs / status code / response body**
-- **Environment** (OS, compiler, browser and version, commit hash, media file used)
-- **Severity**
+| Component | Tests |
+|---|---|
+| **Protocol codec** (`protocol.py`) | Decode/encode against `vectors.json`; every invalid vector gives the expected error code at the expected message |
+| **Source Manager** | Handshake with `fake_source.py`; version mismatch → `ERROR`; second Source → `SOURCE_BUSY`; abrupt TCP close → session stops; read timeout while Streaming (the timeout counts only waiting for bytes, never time paused on a full queue); sends `START_SENDING` only when browser ready and `STREAM_START` valid |
+| **Stream Manager + Frame Queues** | Queue holds max 30 and the producer waits when full; frames leave in timestamp order; video and audio queues independent; queue emptied on stop; no growth in memory when the consumer is slow |
+| **Client Manager** | One browser at a time; client leaving triggers stop and `GOODBYE` to the Source; state machine moves only along the allowed transitions (architecture §8) |
+| **Signaling Server** | `offer` → `answer`; invalid JSON → close 1003 and the Proxy survives; unknown `type` ignored/closed per Part B; `stream-ended` sent with the 3 reasons; serves the files in `browser/` (decision D10) |
+| **WebRTC Manager** (behind the Adapter) | With a fake Adapter: tracks created, frames passed in order at the video rate (pacing), close releases everything. With real `aiortc`: see integration |
+| **Graceful shutdown** | Ctrl+C cancels all tasks, closes sockets, exit code 0 |
+
+### 4.3 Browser Client (JS), Jest, Test team (D9). The JS team keeps the code testable (injectable `WebSocket` / `RTCPeerConnection`)
+
+| Component | Tests |
+|---|---|
+| **`signaling.js`** | Opens a WebSocket on Play; sends a valid `offer` JSON; handles `answer`; each `stream-ended` reason shows its own message; ignores unknown `type`; socket error shows an error state |
+| **`webrtc.js`** | Creates the peer connection with receive-only video + audio; sets the remote description from the `answer`; attaches the incoming stream to the `<video>` element; closes on stop |
+| **`app.js` / UI** | Play button starts everything; **autoplay-block**: sound starts after the Play click; status messages (connecting, playing, ended, error); Stop button; page still works after an error |
+| **Config** | `config.js` URL used by signaling |
+
+### 4.4 Protocol (both sides), shared
+
+Both the C++ and the Python unit tests load `tests/protocol/vectors.json` and must give the same decoded result or the same error code for all 35 vectors, including the three byte-stream cases (1-byte reads, glued messages, truncation).
+
+### 4.5 Integration (Python team)
+
+| Test | Setup | Pass when |
+|---|---|---|
+| Handshake and media flow | Real Proxy + `fake_source.py` + `aiortc` fake client | Fake client receives N video frames and audio, in order |
+| Source waits for browser | Source connects first, client 2 s later | Source sends no media for 2 s, then media flows |
+| Browser leaves | Client disconnects mid-stream | Source gets `GOODBYE`, Proxy returns to idle, no leftover tasks |
+| Source dies | Kill the fake Source | Client gets `stream-ended` with `source-disconnected` |
+| Bad messages | `fake_source.py` switches (wrong size, wrong sequence, unknown type) | Proxy sends the right `ERROR`, closes, stays alive for the next Source |
+| Real C++ Source | Actual Source binary + sample file | Same as the first row (run once the C++ transport exists) |
+
+### 4.6 System (Test team, Jest)
+
+| Test | Setup | Pass when |
+|---|---|---|
+| Happy path | Start Proxy + real Source + sample file; open the page in headless Chromium; press Play | Video element has non-zero size, `currentTime` advances, frames change |
+| Audio | Same, check the audio track | Audio track exists and is not muted after Play |
+| End of video | Let the 5 s file finish | Page shows "ended" |
+| Source not started | Open the page with no Source | Page shows waiting/no-source state, no crash |
+| Source killed mid-stream | Kill Source | Page shows `source-disconnected` message |
+| Browser closed mid-stream | Close the page | Proxy log shows clean stop; Source exits |
+| Missing file | Start Source with a bad path | Source exits with code 2 and a readable message, before connecting |
+
+Headless WebRTC is not proven yet: the Test team confirms it in sprint 1, alongside the S1 quick check (architecture §15). If it fails in headless mode, fall back to headed Chromium with a virtual display.
+
+### 4.7 Performance (Python team)
+
+| Measure | Method | Target (to be confirmed by Spike S1) |
+|---|---|---|
+| Throughput Source → Proxy | `fake_source.py` sending as fast as allowed | Sustains 30 fps at 640×360 (about 21 MB/s) |
+| CPU for 1 browser | `psutil` while 1 fake client plays 60 s | Stays under one core; no growth over time |
+| Memory | `psutil` over 5 minutes | Flat (queue is bounded at 30 frames ≈ 21 MB) |
+| Latency | Timestamp in frame vs time received by client | Documented, no hard limit |
+| Many clients | 5, 10, 20 `aiortc` fake clients (needs the multi-viewer extension, architecture §17) | Documented where it breaks (not a requirement for first version) |
+| A/V sync | Compare audio and video timestamps at the client | Drift under 100 ms |
+
+## 5. Definition of Done (for a task)
+
+A task is done only when:
+1. Code is merged **and** its unit tests are in the same pull request.
+2. All tests of that part pass locally and in CI.
+3. If it touches the protocol, `protocol.md` and `vectors.json` were updated **first**, and both sides still pass.
+4. Errors are logged at the right level (architecture §10) and not swallowed.
+5. Another team member reviewed it.
+
+## 6. How to run (target commands)
+
+| Part | Command |
+|---|---|
+| C++ | `cmake -B build && cmake --build build && ctest --test-dir build` |
+| Python unit + integration | `cd proxy && pytest tests/` (integration tests marked `-m integration`) |
+| Performance | `pytest tests/performance -m performance` |
+| JS unit | `cd browser && npm test` |
+| System | `cd tests/system && npm test` (starts Proxy and Source by itself) |
+
+## 7. Suggested order (milestones as in architecture §15)
+
+| Milestone | Tests that must exist by then |
+|---|---|
+| M0 Foundations | `vectors.json` frozen; headless WebRTC trial result; S1 quick-check notes; `fake_source.py` and `fake_proxy.py` checked against the vectors |
+| M1 Source → Proxy over TCP | `vectors.json` passes in C++ and Python; Source Manager unit tests; integration "handshake and media flow" |
+| M2 Proxy core | Stream Manager + queue tests; state machine tests; Client Manager tests; graceful shutdown test; integration "Source waits for browser" and "Browser leaves" |
+| M3 Signaling + WebRTC | Signaling Server and WebRTC Manager unit tests; browser Jest tests (Test team); first system test (happy path) |
+| M4 End-to-end | Audio unit tests (C++, Python, browser); system tests "Audio" and "End of video" |
+| M5 Quality | All error integration tests; failure system tests; performance numbers; shutdown tests |
+| M6 Delivery | Full run of every suite in section 6, results recorded in `docs/performance.md` |
+
+## 8. Open points
+
+- Exact performance targets are confirmed by the first measurements (S1 quick check, then M5).
+- CI: whether the team repo runs the tests automatically is not known yet. If it does not, the Definition of Done relies on local runs.
