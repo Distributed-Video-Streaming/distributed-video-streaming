@@ -6,8 +6,8 @@ class SignalingClient {
   constructor(url) {
     this.url = url;
     this.ws = null;
-    this.onMessage = () => {};   // called with each message from the proxy
-    this.onClose = () => {};     // called when the socket closes
+    this.onMessage = () => { };   // called with each message from the proxy
+    this.onClose = () => { };     // called when the socket closes
   }
 
   /* Resolves when the socket is open, rejects if the proxy is unreachable. */
@@ -37,4 +37,8 @@ class SignalingClient {
     if (this.ws) this.ws.close();
     this.ws = null;
   }
+}
+// Lets Jest import the class; ignored in the browser.
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = SignalingClient;
 }
