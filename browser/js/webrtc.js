@@ -1,38 +1,50 @@
-/* WebRTC client: sets up the connection and receives the video stream.
-   It uses a SignalingClient to exchange the setup messages. */
+/* WebRTC client: receive-only video + audio.
+   The protocol has no separate ICE messages, so the offer is sent only after
+   ICE gathering has finished (the candidates are inside the SDP). */
 
 class WebRTCClient {
-  /* handlers: { onStream(stream), onState(state), onError(message) } */
-  constructor(signaling, handlers) {
+  /* handlers: { onStream(stream), onState(state) }
+     options (for tests): { RTCPeerConnection, MediaStream, iceTimeoutMs } */
+  constructor(signaling, handlers, options = {}) {
     this.signaling = signaling;
     this.handlers = handlers;
+    this.PC = options.RTCPeerConnection || RTCPeerConnection;
+    this.MS = options.MediaStream || MediaStream;
+    this.iceTimeoutMs = options.iceTimeoutMs === undefined ? 3000 : options.iceTimeoutMs;
     this.pc = null;
   }
 
   async start() {
-    const pc = new RTCPeerConnection();   // no STUN/TURN: fine on a local network
+    const pc = new this.PC();   // no STUN/TURN: fine on a local network
     this.pc = pc;
+    const stream = new this.MS();   // one stream for the video and the audio track
 
-    pc.addTransceiver('video', { direction: 'recvonly' });   // we only receive
-    pc.ontrack = (event) => this.handlers.onStream(event.streams[0]);
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.ontrack = (event) => {
+      stream.addTrack(event.track);
+      this.handlers.onStream(stream);
+    };
     pc.onconnectionstatechange = () => this.handlers.onState(pc.connectionState);
-    pc.onicecandidate = (event) => {
-      if (event.candidate) this.signaling.send({ type: 'candidate', candidate: event.candidate });
-    };
 
-    this.signaling.onMessage = async (msg) => {
-      try {
-        if (msg.type === 'answer') await pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
-        else if (msg.type === 'candidate') await pc.addIceCandidate(msg.candidate);
-        else if (msg.type === 'error') this.handlers.onError(msg.message || 'The server reported an error.');
-      } catch (err) {
-        this.handlers.onError('Could not set up the video connection.');
-      }
-    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await this._iceGatheringDone(pc);
+    if (this.pc !== pc) return;   // closed while gathering
+    this.signaling.send({ type: 'offer', sdp: pc.localDescription.sdp });
+  }
 
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    this.signaling.send({ type: 'offer', sdp: offer.sdp });
+  async handleAnswer(sdp) {
+    if (this.pc) await this.pc.setRemoteDescription({ type: 'answer', sdp });
+  }
+
+  _iceGatheringDone(pc) {
+    return new Promise((resolve) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      const timer = setTimeout(resolve, this.iceTimeoutMs);
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); }
+      };
+    });
   }
 
   close() {
@@ -40,6 +52,5 @@ class WebRTCClient {
     this.pc = null;
   }
 }
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = WebRTCClient;
-}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = WebRTCClient;

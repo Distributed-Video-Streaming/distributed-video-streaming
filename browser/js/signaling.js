@@ -1,23 +1,31 @@
-/* Signaling client: talks to the Video Proxy over a WebSocket.
-   It only carries small JSON messages used to set up the WebRTC
-   connection (see "Signaling messages" in README.md). It never carries video. */
+/* Signaling client: JSON messages over a WebSocket to the Video Proxy.
+   It only sets up the WebRTC connection and never carries video.
+   Messages: browser -> proxy {type:"offer", sdp}; proxy -> browser {type:"answer", sdp}
+   and {type:"stream-ended", reason}. */
 
 class SignalingClient {
-  constructor(url) {
+  /* WebSocketImpl can be replaced in tests with a mock. */
+  constructor(url, WebSocketImpl) {
     this.url = url;
+    this.WebSocketImpl = WebSocketImpl || WebSocket;
     this.ws = null;
-    this.onMessage = () => { };   // called with each message from the proxy
-    this.onClose = () => { };     // called when the socket closes
+    this.onMessage = () => { };   // (message object)
+    this.onClose = () => { };     // (code, reason), when the socket closes by itself
   }
 
-  /* Resolves when the socket is open, rejects if the proxy is unreachable. */
+  /* Resolves when the socket is open, rejects if the proxy cannot be reached. */
   connect() {
     return new Promise((resolve, reject) => {
-      this.ws = new WebSocket(this.url);
-      this.ws.onopen = () => resolve();
-      this.ws.onerror = () => reject(new Error('Could not reach the streaming server.'));
-      this.ws.onclose = () => this.onClose();
-      this.ws.onmessage = (event) => {
+      let opened = false;
+      const ws = new this.WebSocketImpl(this.url);
+      this.ws = ws;
+      ws.onopen = () => { opened = true; resolve(); };
+      ws.onerror = () => { if (!opened) reject(new Error('Could not reach the streaming server.')); };
+      ws.onclose = (event) => {
+        if (!opened) reject(new Error('Could not reach the streaming server.'));
+        else this.onClose(event.code, event.reason);
+      };
+      ws.onmessage = (event) => {
         try {
           this.onMessage(JSON.parse(event.data));
         } catch (err) {
@@ -28,17 +36,17 @@ class SignalingClient {
   }
 
   send(message) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message));
-    }
+    if (!this.ws || this.ws.readyState !== 1) return false;   // 1 = OPEN
+    this.ws.send(JSON.stringify(message));
+    return true;
   }
 
+  /* Closing on purpose: onClose is not called. */
   close() {
+    this.onClose = () => { };
     if (this.ws) this.ws.close();
     this.ws = null;
   }
 }
-// Lets Jest import the class; ignored in the browser.
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = SignalingClient;
-}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = SignalingClient;
